@@ -110,12 +110,6 @@ for convenience; use **Releases** for future downloadable versions.
 
 ## Data and privacy
 
-DuckStack uses only `~/.local/share/duckstack/` (or `$HOME` plus that path). It
-does not scan, import or migrate a LocalStack profile. To transfer an existing
-project registry, manually copy `projects.json` into the DuckStack folder;
-review it first, since it can contain database passwords. Project files stay in
-their existing folders. Neither personal projects nor user preferences are part
-of the AppImage.
 
 The window runs unprivileged. A narrowly scoped polkit helper performs only the
 system operations DuckStack needs. Starting or stopping several services

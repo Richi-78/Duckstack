@@ -1,12 +1,12 @@
 """
-Privilege escalation for LocalStack.
+Privilege escalation for DuckStack.
 
 The GUI runs as a normal user. Whenever it needs to touch something only root
-can change -- Apache config, /etc/hosts, SELinux labels, systemd units, dnf --
+can change -- Apache config, /etc/hosts, SELinux labels, systemd units, packages --
 it goes through here, which re-invokes src/helper.py as root via pkexec.
 
 pkexec is preferred over sudo because it talks to the desktop's polkit agent
-and can prompt graphically, so LocalStack works when launched from a desktop
+and can prompt graphically, so DuckStack works when launched from a desktop
 icon with no terminal attached.
 """
 
@@ -32,7 +32,10 @@ def is_root() -> bool:
 
 
 def _build_command(args: list[str]) -> list[str]:
-    helper_cmd = [sys.executable, HELPER] + args
+    # Use the same interpreter (including inside an extracted AppImage).
+    # Ignore Python environment/site customizations and never write root-owned
+    # bytecode into the user's source tree or temporary AppDir.
+    helper_cmd = [sys.executable, "-EsSB", HELPER, *args]
 
     if is_root():
         return helper_cmd
@@ -46,8 +49,8 @@ def _build_command(args: list[str]) -> list[str]:
         return ["sudo", "-A" if os.environ.get("SUDO_ASKPASS") else "-n"] + helper_cmd
 
     raise PrivilegeError(
-        "Neither pkexec nor sudo is available. Install polkit "
-        "(sudo dnf install polkit) so LocalStack can request privileges."
+        "Neither pkexec nor sudo is available. Install pkexec (polkit) "
+        "so DuckStack can request privileges."
     )
 
 
@@ -78,7 +81,7 @@ def run(args: list[str], stdin_data: str | None = None, timeout: int = 600):
             raise PrivilegeError("Authentication cancelled.")
         if result.returncode == PKEXEC_NOT_AUTHORISED:
             raise PrivilegeError(
-                "Not authorised to run the LocalStack helper. "
+                "Not authorised to run the DuckStack helper. "
                 "You need to be an administrator on this machine."
             )
 

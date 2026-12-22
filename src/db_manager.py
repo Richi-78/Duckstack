@@ -10,7 +10,7 @@ import subprocess
 
 from src import privileged, services
 from src.privileged import PrivilegeError
-from src.platform_info import mysql_service
+from src.platform_info import mysql_client, mysql_service
 
 
 def _run_mysql_sql(sql: str) -> tuple[int, str]:
@@ -89,7 +89,7 @@ class DBManager:
 
         # A fresh install may still accept a passwordless local root.
         result = subprocess.run(
-            ["mysql", "-u", "root"],
+            [mysql_client(), "-u", "root"],
             input=sql,
             capture_output=True,
             text=True,
@@ -117,7 +117,7 @@ class DBManager:
 
         if status["running"]:
             result = subprocess.run(
-                ["mysql", "--version"],
+                [mysql_client(), "--version"],
                 capture_output=True,
                 text=True,
             )

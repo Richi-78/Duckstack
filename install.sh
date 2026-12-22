@@ -1,38 +1,35 @@
 #!/usr/bin/env bash
-# LocalStack installer -- puts the app in your user session so it shows up in
+# DuckStack installer -- puts the app in your user session so it shows up in
 # the desktop launcher, without touching the system (no root needed).
 #
 #   ./install.sh              install (or update) for the current user
 #   ./install.sh --uninstall  remove everything this script installed
 #
 # What it does:
-#   * copies the app to ~/.local/share/localstack/app
+#   * copies the app to ~/.local/share/duckstack/app
 #   * generates the icon into ~/.local/share/icons/hicolor/
-#   * writes ~/.local/share/applications/localstack.desktop
+#   * writes ~/.local/share/applications/duckstack.desktop
 #
-# Your projects and settings (~/.local/share/localstack/projects.json,
-# settings.json) are never touched.
+# Your DuckStack profile is never touched.
 
 set -euo pipefail
 
-APP_DIR="$HOME/.local/share/localstack/app"
-DATA_DIR="$HOME/.local/share/localstack"
+APP_DIR="$HOME/.local/share/duckstack/app"
 DESKTOP_DIR="$HOME/.local/share/applications"
-DESKTOP_FILE="$DESKTOP_DIR/localstack.desktop"
+DESKTOP_FILE="$DESKTOP_DIR/duckstack.desktop"
 ICON_DIR="$HOME/.local/share/icons/hicolor"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 uninstall() {
-    echo "Removing LocalStack from your user session..."
+    echo "Removing DuckStack from your user session..."
     rm -rf "$APP_DIR"
     rm -f "$DESKTOP_FILE"
     for size in 48 64 128 256 512; do
-        rm -f "$ICON_DIR/${size}x${size}/apps/localstack.png"
+        rm -f "$ICON_DIR/${size}x${size}/apps/duckstack.png"
     done
     command -v update-desktop-database >/dev/null 2>&1 \
         && update-desktop-database "$DESKTOP_DIR" 2>/dev/null || true
-    echo "Done. Your projects and settings in $DATA_DIR were kept."
-    echo "(Delete $DATA_DIR manually if you want those gone too.)"
+    echo "Done. Your projects and settings were kept."
 }
 
 case "${1:-}" in
@@ -49,7 +46,7 @@ esac
 
 if [ "$(id -u)" -eq 0 ]; then
     echo "Error: do not run the installer as root." >&2
-    echo "LocalStack is a per-user install; run it as your normal user." >&2
+    echo "DuckStack is a per-user install; run it as your normal user." >&2
     exit 1
 fi
 
@@ -60,7 +57,7 @@ fi
 
 if ! python3 -c "import tkinter" 2>/dev/null; then
     echo "Warning: tkinter not found -- the app will not start." >&2
-    echo "Install it (e.g. sudo pacman -S tk / sudo dnf install python3-tkinter)." >&2
+    echo "Install tk (Arch), python3-tkinter (Fedora) or python3-tk (Debian/Ubuntu)." >&2
 fi
 
 # --- install files ---------------------------------------------------------
@@ -71,9 +68,9 @@ mkdir -p "$APP_DIR"
 (
     cd "$SCRIPT_DIR"
     tar cf - --exclude='./.git' --exclude='__pycache__' \
-        main.py localstack requirements.txt README.md src tools
+        main.py duckstack requirements.txt README.md src tools/make_icon.py
 ) | tar xf - -C "$APP_DIR"
-chmod +x "$APP_DIR/localstack"
+chmod +x "$APP_DIR/duckstack"
 
 # --- icon ------------------------------------------------------------------
 
@@ -87,11 +84,11 @@ mkdir -p "$DESKTOP_DIR"
 cat > "$DESKTOP_FILE" <<EOF
 [Desktop Entry]
 Type=Application
-Name=LocalStack
+Name=DuckStack
 GenericName=Local Web Development
 Comment=Manage local Apache + PHP + MariaDB development stacks
-Exec=$APP_DIR/localstack
-Icon=localstack
+Exec="$APP_DIR/duckstack"
+Icon=duckstack
 Terminal=false
 Categories=Development;
 Keywords=apache;php;mysql;mariadb;web;server;dev;
@@ -107,5 +104,5 @@ command -v gtk-update-icon-cache >/dev/null 2>&1 \
     && gtk-update-icon-cache -f -t "$ICON_DIR" 2>/dev/null || true
 
 echo
-echo "LocalStack installed. Look for it in your application launcher."
+echo "DuckStack installed. Look for it in your application launcher."
 echo "To remove it later:  $SCRIPT_DIR/install.sh --uninstall"

@@ -13,7 +13,7 @@ from typing import Optional
 
 from src import privileged, services
 from src.privileged import PrivilegeError
-from src.platform_info import apache_config_dir
+from src.platform_info import apache_config_dir, apache_service, config_prefix
 
 # Subdirectories a PHP app commonly needs to write to. Used to pick the right
 # SELinux label; missing ones are simply skipped.
@@ -37,7 +37,7 @@ class VHostManager:
     """Manages Apache virtual host configurations."""
 
     VHOSTS_DIR = apache_config_dir()
-    CONFIG_PREFIX = "localstack_"
+    CONFIG_PREFIX = config_prefix()
 
     # ---------------------------------------------------------------- naming
 
@@ -75,7 +75,7 @@ class VHostManager:
 
     @classmethod
     def get_existing_hosts(cls) -> list[dict]:
-        """Read the vhosts LocalStack manages straight off disk."""
+        """Read the vhosts DuckStack manages straight off disk."""
         hosts = []
         for conf_file in sorted(Path(cls.VHOSTS_DIR).glob(f"{cls.CONFIG_PREFIX}*.conf")):
             try:
@@ -356,10 +356,10 @@ class VHostManager:
     # -------------------------------------------------------------- services
 
     @classmethod
-    def _service(cls, action: str, unit: str = "httpd") -> tuple[bool, str]:
+    def _service(cls, action: str) -> tuple[bool, str]:
         # Password-free when the one-time polkit rule is installed;
         # otherwise falls back to the privileged helper.
-        return services.control(action, unit)
+        return services.control(action, apache_service())
 
     @classmethod
     def test_vhost_syntax(cls) -> tuple[bool, str]:

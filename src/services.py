@@ -1,40 +1,30 @@
 """
-LocalStack service session management.
+DuckStack service session management.
 
-LocalStack treats Apache, PHP-FPM and the MySQL-compatible server as a stack
-that exists while LocalStack is open:
+DuckStack treats Apache, PHP-FPM and the MySQL-compatible server as a stack
+that exists while the application is open:
 
-  * "auto-start" brings the stack up when LocalStack launches; on quit the
+  * "auto-start" brings the stack up when DuckStack launches; on quit the
     user is asked whether to take it down again;
-  * once the one-time polkit rule is installed (helper: install-service-rule),
-    start/stop/restart/reload of the stack units run directly as the user --
-    no password prompt. Until then, service control falls back to the
-    privileged helper, exactly like before.
+  * start/stop/restart/reload use any existing polkit authorization without
+    prompting. One privileged helper call covers all units that need it.
 
-The polkit rule is deliberately narrow: one user, four unit names, four verbs.
+The polkit rule is deliberately narrow: one user, exact stack units, four verbs.
 """
 
 import os
 import subprocess
 
 from src import privileged, settings
-from src.platform_info import mysql_service
+from src.platform_info import stack_units
 
-# Units LocalStack manages, and the verbs the polkit rule allows.
-STACK_UNITS = ("httpd", "php-fpm", mysql_service())
 DIRECT_VERBS = ("start", "stop", "restart", "reload")
-
-POLKIT_RULE_PATH = "/etc/polkit-1/rules.d/50-localstack-services.rules"
 
 _AUTO_START_KEY = "auto_start_services"
 _AUTO_STOP_KEY = "auto_stop_services"
 
 
-# ---------------------------------------------------------------- rule state
-
-def rule_installed() -> bool:
-    return os.path.exists(POLKIT_RULE_PATH)
-
+# ---------------------------------------------------------------- polkit rule
 
 def install_rule() -> tuple[bool, str]:
     """Install the passwordless-control polkit rule (one pkexec prompt)."""
@@ -71,66 +61,74 @@ def unit_active(unit: str) -> bool:
 
 
 def installed_stack_units() -> list[str]:
-    return [u for u in STACK_UNITS if unit_installed(u)]
+    return [u for u in stack_units() if unit_installed(u)]
 
 
 # ---------------------------------------------------------------- control
 
-def control(action: str, unit: str) -> tuple[bool, str]:
-    """Run one verb against one unit, password-free when the rule is installed.
+def _control_units(action: str, units: list[str]) -> tuple[bool, str]:
+    """Apply one action, asking for privileges at most once for the whole list."""
+    needs_auth = []
+    problems = []
+    managed = stack_units()
+    for unit in units:
+        if action not in DIRECT_VERBS or unit not in managed:
+            needs_auth.append(unit)
+            continue
 
-    Verbs the rule does not cover (e.g. enable) always go through the helper.
-    """
-    if action in DIRECT_VERBS and rule_installed():
+        # The rules directory may be private, and a visible rule might be for
+        # another user. Let systemd check the actual policy without prompting.
         r = subprocess.run(
-            ["systemctl", action, f"{unit}.service"],
-            capture_output=True, text=True,
+            ["systemctl", "--no-ask-password", action, f"{unit}.service"],
+            capture_output=True, text=True, env={**os.environ, "LC_ALL": "C"},
         )
         if r.returncode == 0:
-            return True, f"{unit}: {action} ok"
-        return False, (r.stderr or r.stdout).strip() or f"systemctl {action} {unit} failed"
+            continue
+        # Never retry a real service failure (e.g. a bad Apache config) as root.
+        detail = (r.stderr or r.stdout).strip() or f"{action} failed"
+        if "Interactive authentication required" in detail or "Access denied" in detail:
+            needs_auth.append(unit)
+        else:
+            problems.append(f"{unit}: {detail}")
 
-    try:
-        ok, out, err = privileged.run(["service", "--action", action, "--unit", unit])
-    except privileged.PrivilegeError as exc:
-        return False, str(exc)
-    return ok, out if ok else (err or f"systemctl {action} {unit} failed")
+    if needs_auth:
+        try:
+            ok, out, err = privileged.run(
+                ["service", "--action", action, "--unit", *needs_auth]
+            )
+        except privileged.PrivilegeError as exc:
+            problems.append(str(exc))
+        else:
+            if not ok:
+                problems.append(err or out or f"systemctl {action} failed")
+
+    if problems:
+        return False, "\n".join(problems)
+    return True, f"{', '.join(units)}: {action} ok"
+
+
+def control(action: str, unit: str) -> tuple[bool, str]:
+    """Control a single service; enable/disable always use the helper."""
+    return _control_units(action, [unit])
 
 
 def start_stack() -> tuple[bool, str]:
     """Start every installed stack unit that is not already running."""
-    started, problems = [], []
-    for unit in installed_stack_units():
-        if unit_active(unit):
-            continue
-        ok, msg = control("start", unit)
-        if ok:
-            started.append(unit)
-        else:
-            problems.append(msg)
-    if problems:
-        return False, "; ".join(started + problems)
-    if not started:
+    pending = [u for u in installed_stack_units() if not unit_active(u)]
+    if not pending:
         return True, "All stack services already running"
-    return True, "Started: " + ", ".join(started)
+    ok, msg = _control_units("start", pending)
+    return ok, "Started: " + ", ".join(pending) if ok else msg
 
 
-def stop_stack() -> tuple[bool, str]:
-    """Stop every installed stack unit that is running."""
-    stopped, problems = [], []
-    for unit in installed_stack_units():
-        if not unit_active(unit):
-            continue
-        ok, msg = control("stop", unit)
-        if ok:
-            stopped.append(unit)
-        else:
-            problems.append(msg)
-    if problems:
-        return False, "; ".join(stopped + problems)
-    if not stopped:
+def stop_stack(confirmed: list[str] | None = None) -> tuple[bool, str]:
+    """On quit, only stop services the user saw in the confirmation dialog."""
+    pending = [u for u in installed_stack_units()
+               if (confirmed is None or u in confirmed) and unit_active(u)]
+    if not pending:
         return True, "No stack services were running"
-    return True, "Stopped: " + ", ".join(stopped)
+    ok, msg = _control_units("stop", pending)
+    return ok, "Stopped: " + ", ".join(pending) if ok else msg
 
 
 # ---------------------------------------------------------------- preferences

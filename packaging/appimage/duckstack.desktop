@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=DuckStack
+GenericName=Local Web Development Manager
+Comment=Manage local PHP projects, Apache and MariaDB/MySQL
+Exec=duckstack
+Icon=duckstack
+Terminal=false
+Categories=Development;WebDevelopment;
+Keywords=PHP;Apache;MySQL;MariaDB;SQLite;

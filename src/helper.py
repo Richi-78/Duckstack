@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-LocalStack privileged helper.
+DuckStack privileged helper.
 
-This is the ONLY part of LocalStack that runs as root. It is invoked through
+This is the ONLY part of DuckStack that runs as root. It is invoked through
 pkexec by src/privileged.py; the GUI itself always stays unprivileged.
 
 Every subcommand validates its arguments before acting: the helper receives
@@ -20,34 +20,27 @@ import sys
 import tempfile
 
 try:
-    from src.platform_info import (
-        is_arch, mysql_service, apache_config_dir, apache_config_file, log_dir,
-        php_fpm_socket, php_conf_dir,
-    )
+    from src import platform_info as host
 except ModuleNotFoundError:  # helper invoked directly by pkexec
-    from platform_info import (
-        is_arch, mysql_service, apache_config_dir, apache_config_file, log_dir,
-        php_fpm_socket, php_conf_dir,
-    )
+    import platform_info as host
 
-# Only these units may be controlled. Anything else is rejected.
-ALLOWED_UNITS = {"httpd", "php-fpm", "mysqld", "mariadb"}
+# Unit names are resolved independently on the host, never supplied by a rule or glob.
 ALLOWED_ACTIONS = {"start", "stop", "restart", "reload", "enable", "disable"}
 
 # One-time rule that lets a single user control the stack units without a
-# password prompt. Kept deliberately narrow: one user, four units, four verbs.
+# password prompt. Keep using an existing rule instead of adding a second one.
 POLKIT_RULES_DIR = "/etc/polkit-1/rules.d"
 POLKIT_RULE_FILE = os.path.join(POLKIT_RULES_DIR, "50-localstack-services.rules")
+if not os.path.exists(POLKIT_RULE_FILE):
+    POLKIT_RULE_FILE = os.path.join(POLKIT_RULES_DIR, "50-duckstack-services.rules")
 USERNAME_RE = re.compile(r"^[a-z_][a-z0-9_-]*\$?$")
 
-SERVICE_RULE_TEMPLATE = """// Installed by LocalStack.
-// Lets one user control the local web stack without a password prompt.
-// Deliberately narrow: one user, four units, four verbs.
+SERVICE_RULE_TEMPLATE = """// Installed by DuckStack.
+// One user, exact stack units and four verbs.
 polkit.addRule(function(action, subject) {
     if (action.id == "org.freedesktop.systemd1.manage-units" &&
         subject.user == "__USER__" &&
-        ["httpd.service", "php-fpm.service", "mariadb.service", "mysqld.service"]
-            .indexOf(action.lookup("unit")) !== -1 &&
+        __UNITS__.indexOf(action.lookup("unit")) !== -1 &&
         ["start", "stop", "restart", "reload"]
             .indexOf(action.lookup("verb")) !== -1) {
         return polkit.Result.YES;
@@ -55,9 +48,8 @@ polkit.addRule(function(action, subject) {
 });
 """
 
-VHOSTS_DIR = apache_config_dir()
+DEBIAN_ENABLED_DIR = "/etc/apache2/sites-enabled"
 HOSTS_FILE = "/etc/hosts"
-CONFIG_PREFIX = "localstack_"
 
 HOSTNAME_RE = re.compile(r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$")
 PROJECT_RE = re.compile(r"^[A-Za-z0-9._-]+$")
@@ -65,10 +57,10 @@ PACKAGE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]*$")
 FPM_SOCKET_RE = re.compile(r"^/[A-Za-z0-9._/-]+$")
 DB_IDENT_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 
-VHOST_TEMPLATE = """# LocalStack Virtual Host Configuration
+VHOST_TEMPLATE = """# DuckStack Virtual Host Configuration
 # Project: {project}
 # Hostname: {servername}
-# Managed by LocalStack -- edits may be overwritten.
+# Managed by DuckStack -- edits may be overwritten.
 # ============================================================
 
 <VirtualHost *:80>
@@ -89,15 +81,15 @@ VHOST_TEMPLATE = """# LocalStack Virtual Host Configuration
         SetHandler "proxy:unix:{socket}|fcgi://localhost"
     </FilesMatch>
 
-    ErrorLog "/var/log/httpd/{servername}_error.log"
-    CustomLog "/var/log/httpd/{servername}_access.log" combined
+    ErrorLog "{logs}/{servername}_error.log"
+    CustomLog "{logs}/{servername}_access.log" combined
 </VirtualHost>
 """
 
-VHOST_MODPHP_TEMPLATE = """# LocalStack Virtual Host Configuration
+VHOST_MODPHP_TEMPLATE = """# DuckStack Virtual Host Configuration
 # Project: {project}
 # Hostname: {servername}
-# Managed by LocalStack -- edits may be overwritten.
+# Managed by DuckStack -- edits may be overwritten.
 # ============================================================
 
 <VirtualHost *:80>
@@ -113,12 +105,12 @@ VHOST_MODPHP_TEMPLATE = """# LocalStack Virtual Host Configuration
         AddType application/x-httpd-php .php
     </Directory>
 
-    ErrorLog "/var/log/httpd/{servername}_error.log"
-    CustomLog "/var/log/httpd/{servername}_access.log" combined
+    ErrorLog "{logs}/{servername}_error.log"
+    CustomLog "{logs}/{servername}_access.log" combined
 </VirtualHost>
 """
 
-HOSTS_MARKER = "# LocalStack"
+HOSTS_MARKER = "# DuckStack"
 
 # Apache may write only to these conventional runtime-data directories, never
 # to the application code/document root as a whole.
@@ -152,7 +144,7 @@ def check_project(name: str) -> str:
 
 def config_path(project: str) -> str:
     # basename() defends against a project name that tries to escape the dir.
-    return apache_config_file(os.path.basename(project))
+    return host.apache_config_file(os.path.basename(project))
 
 
 def check_docroot(path: str) -> str:
@@ -168,7 +160,7 @@ def atomic_write(path: str, content: str, mode: int = 0o644):
     A half-written file in conf.d would take Apache down on the next reload.
     """
     directory = os.path.dirname(path) or "."
-    fd, tmp = tempfile.mkstemp(dir=directory, prefix=".localstack-", suffix=".tmp")
+    fd, tmp = tempfile.mkstemp(dir=directory, prefix=".duckstack-", suffix=".tmp")
     try:
         with os.fdopen(fd, "w") as f:
             f.write(content)
@@ -267,7 +259,7 @@ def prepare_docroot(path, owner=None, app_root=None, rw=None):
     while cur and cur != "/":
         parts.append(cur)
         cur = os.path.dirname(cur)
-    apache_user = "http" if is_arch() else "apache"
+    apache_user = host.apache_user()
     for path in reversed(parts):
         # Within the user's home, retain the existing traversal behavior.
         # Outside it (e.g. /mnt/data), grant Apache search-only ACLs rather
@@ -299,7 +291,7 @@ def prepare_docroot(path, owner=None, app_root=None, rw=None):
             problems.append(f"cannot chmod {path}: {exc}")
 
     # --- DAC write access for runtime data -------------------------------
-    # Apache runs as `http` on Arch-family systems and `apache` on Fedora.
+    # Apache uses a distro-specific account, e.g. www-data on Debian.
     # ACLs preserve the project's ownership while allowing PHP to write only
     # to explicitly selected runtime-data directories.
     for rel in rw or []:
@@ -384,7 +376,7 @@ def cmd_prepare_docroot(args):
 
 def _prepare_arch_httpd():
     """Enable the modules and vhost include needed by Arch's stock httpd.conf."""
-    if not is_arch():
+    if not host.is_arch():
         return
     main_conf = "/etc/httpd/conf/httpd.conf"
     with open(main_conf, encoding="utf-8") as f:
@@ -398,7 +390,15 @@ def _prepare_arch_httpd():
     if include not in content:
         additions.append(include)
     if additions:
-        atomic_write(main_conf, content.rstrip() + "\n\n# LocalStack managed settings\n" + "\n".join(additions) + "\n")
+        atomic_write(main_conf, content.rstrip() + "\n\n# DuckStack managed settings\n" + "\n".join(additions) + "\n")
+
+
+def _debian_site_link(path):
+    """Refuse to replace an unrelated file in sites-enabled."""
+    link = os.path.join(DEBIAN_ENABLED_DIR, os.path.basename(path))
+    if os.path.lexists(link) and not (os.path.islink(link) and os.path.realpath(link) == path):
+        fail(f"Unmanaged Apache site already exists: {link}")
+    return link
 
 
 def write_vhost(project, hostname, docroot, fpm_socket=None, mod_php=False):
@@ -410,8 +410,10 @@ def write_vhost(project, hostname, docroot, fpm_socket=None, mod_php=False):
     project = check_project(project)
     hostname = check_hostname(hostname)
     docroot = check_docroot(docroot)
-    fpm_socket = fpm_socket or php_fpm_socket()
-    if not mod_php and not FPM_SOCKET_RE.match(fpm_socket):
+    fpm_socket = fpm_socket or host.php_fpm_socket()
+    if not mod_php and not fpm_socket:
+        fail("No PHP-FPM service found. Install php-fpm first.")
+    if not mod_php and not FPM_SOCKET_RE.fullmatch(fpm_socket):
         fail(f"Invalid PHP-FPM socket: {fpm_socket!r}")
 
     template = VHOST_MODPHP_TEMPLATE if mod_php else VHOST_TEMPLATE
@@ -420,30 +422,45 @@ def write_vhost(project, hostname, docroot, fpm_socket=None, mod_php=False):
         servername=hostname,
         documentroot=docroot,
         socket=fpm_socket,
+        logs=host.log_dir(),
     )
 
-    os.makedirs(VHOSTS_DIR, exist_ok=True)
-    _prepare_arch_httpd()
     path = config_path(project)
+    link = None
+    if host.is_debian():
+        link = _debian_site_link(path)
+        modules = ["rewrite"] if mod_php else ["proxy_fcgi", "setenvif", "rewrite"]
+        enabled = subprocess.run(["a2enmod", *modules], capture_output=True, text=True)
+        if enabled.returncode:
+            fail((enabled.stderr or enabled.stdout).strip() or "a2enmod failed")
+    else:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        _prepare_arch_httpd()
+
+    # Validate the enabled site, restoring both the file and link on failure.
     backup = None
     if os.path.exists(path):
         backup = path + ".bak"
         shutil.copy2(path, backup)
-
     atomic_write(path, content)
-
-    # A broken vhost stops Apache from reloading at all, taking every other
-    # site down with it -- so validate and roll back if we broke something.
-    test = subprocess.run(["httpd", "-t"], capture_output=True, text=True)
-    if test.returncode != 0:
+    created_link = False
+    try:
+        if link and not os.path.lexists(link):
+            os.symlink(path, link)
+            created_link = True
+        test = subprocess.run(host.apache_test_command(), capture_output=True, text=True)
+        if test.returncode:
+            fail(f"Generated config is invalid, rolled back:\n{(test.stderr or test.stdout).strip()}")
+    except (HelperError, OSError):
+        if created_link:
+            os.unlink(link)
         if backup:
             os.replace(backup, path)
         else:
             os.unlink(path)
-        fail(f"Generated config is invalid, rolled back:\n{test.stderr.strip()}")
-    if backup and os.path.exists(backup):
+        raise
+    if backup:
         os.unlink(backup)
-
     return path
 
 
@@ -459,6 +476,10 @@ def cmd_vhost_write(args):
 def remove_vhost(project, missing_ok=False):
     project = check_project(project)
     path = config_path(project)
+    if host.is_debian():
+        link = _debian_site_link(path)
+        if os.path.islink(link):
+            os.unlink(link)
     if not os.path.exists(path):
         if missing_ok:
             return None
@@ -512,10 +533,9 @@ def hosts_remove(hostname):
         removed = False
         for line in lines:
             fields = line.split("#", 1)[0].split()
-            # Only drop lines LocalStack owns: exactly this hostname mapped to
-            # loopback. Never touch a line the user maintains by hand.
+            # Recognise existing LocalStack mappings as well as new ones.
             if (
-                HOSTS_MARKER in line
+                line.rstrip().endswith((HOSTS_MARKER, "# LocalStack"))
                 and len(fields) == 2
                 and fields[0] in ("127.0.0.1", "::1")
                 and fields[1] == hostname
@@ -530,21 +550,33 @@ def hosts_remove(hostname):
 
 def cmd_hosts_remove(args):
     changed = hosts_remove(args.hostname)
-    print(f"{'Removed' if changed else 'Not managed by LocalStack:'} {args.hostname}")
+    print(f"{'Removed' if changed else 'Not managed by DuckStack:'} {args.hostname}")
     return 0
 
 
 def cmd_service(args):
-    if args.unit not in ALLOWED_UNITS:
-        fail(f"Refusing to control unit {args.unit!r}")
+    """Apply one action to the validated units under a single authorization."""
+    units = list(dict.fromkeys(args.units))
     if args.action not in ALLOWED_ACTIONS:
         fail(f"Refusing action {args.action!r}")
-    r = subprocess.run(
-        ["systemctl", args.action, args.unit], capture_output=True, text=True
-    )
-    if r.returncode != 0:
-        fail(r.stderr.strip() or f"systemctl {args.action} {args.unit} failed")
-    print(f"{args.unit}: {args.action} ok")
+    allowed_units = host.stack_units()
+    for unit in units:
+        if unit not in allowed_units:
+            fail(f"Refusing to control unit {unit!r}")
+
+    # A broken service must not prevent the others from starting or stopping.
+    problems = []
+    for unit in units:
+        r = subprocess.run(
+            ["systemctl", args.action, unit], capture_output=True, text=True
+        )
+        if r.returncode != 0:
+            detail = (r.stderr or r.stdout).strip() or f"{args.action} failed"
+            problems.append(f"{unit}: {detail}")
+        else:
+            print(f"{unit}: {args.action} ok")
+    if problems:
+        fail("\n".join(problems))
     return 0
 
 
@@ -570,34 +602,33 @@ def cmd_install_service_rule(args):
     user = _invoking_user()
     if not USERNAME_RE.match(user):
         fail(f"Refusing unusual username: {user!r}")
+    # The GUI does not need to read this directory. Keep the distro's mode.
     os.makedirs(POLKIT_RULES_DIR, exist_ok=True)
-    # polkit ships this directory 0755; enforce it so an odd umask or a
-    # pre-existing 0750 cannot hide the rule from the unprivileged app.
-    os.chmod(POLKIT_RULES_DIR, 0o755)
-    atomic_write(POLKIT_RULE_FILE, SERVICE_RULE_TEMPLATE.replace("__USER__", user))
+    units = [f"{unit}.service" for unit in host.stack_units()]
+    rule = SERVICE_RULE_TEMPLATE.replace("__USER__", user).replace("__UNITS__", json.dumps(units))
+    atomic_write(POLKIT_RULE_FILE, rule)
     print(f"Installed polkit rule for {user}: passwordless start/stop/restart/"
-          "reload of the LocalStack services")
+          f"reload of {', '.join(units)}")
     return 0
 
 
 def cmd_remove_service_rule(args):
     if not os.path.exists(POLKIT_RULE_FILE):
-        print("No LocalStack polkit rule installed")
+        print("No DuckStack polkit rule installed")
         return 0
     os.unlink(POLKIT_RULE_FILE)
-    print("Removed the LocalStack polkit rule")
+    print("Removed the DuckStack polkit rule")
     return 0
 
 
-# PHP upload limits LocalStack applies globally, so projects can upload
+# PHP upload limits DuckStack applies globally, so projects can upload
 # large files without per-project .user.ini tweaks. post_max_size caps the
 # whole request body, so it must be >= upload_max_filesize.
 UPLOAD_MAX_FILESIZE = "100M"
 POST_MAX_SIZE = "100M"
 MAX_FILE_UPLOADS = "100"
 
-PHP_UPLOADS_FILE = "localstack-uploads.ini"
-PHP_UPLOADS_TEMPLATE = """; Upload limits configured by LocalStack.
+PHP_UPLOADS_TEMPLATE = """; Upload limits configured by DuckStack.
 upload_max_filesize = {upload_max}
 post_max_size = {post_max}
 max_file_uploads = {max_files}
@@ -606,13 +637,14 @@ max_file_uploads = {max_files}
 
 def _configure_php_uploads():
     """Write the upload-limits ini into PHP's scan dir and reload PHP-FPM."""
-    conf_dir = php_conf_dir()
-    os.makedirs(conf_dir, exist_ok=True)
-    # Same lesson as the polkit rules dir: enforce the standard mode so the
-    # file stays readable by the unprivileged web stack.
-    os.chmod(conf_dir, 0o755)
+    conf_dir = host.php_conf_dir()
+    service = host.php_fpm_service()
+    if not conf_dir or not service:
+        fail("Install php-fpm before configuring upload limits.")
+    os.makedirs(conf_dir, mode=0o755, exist_ok=True)
+    filename = "99-duckstack-uploads.ini" if host.is_debian() else "localstack-uploads.ini"
     atomic_write(
-        os.path.join(conf_dir, PHP_UPLOADS_FILE),
+        os.path.join(conf_dir, filename),
         PHP_UPLOADS_TEMPLATE.format(
             upload_max=UPLOAD_MAX_FILESIZE,
             post_max=POST_MAX_SIZE,
@@ -620,10 +652,10 @@ def _configure_php_uploads():
         ),
     )
     # php-fpm reads the ini at start; reload so the change takes effect now.
-    r = subprocess.run(["systemctl", "is-active", "php-fpm"],
+    r = subprocess.run(["systemctl", "is-active", service],
                        capture_output=True, text=True)
     if r.stdout.strip() == "active":
-        subprocess.run(["systemctl", "reload", "php-fpm"],
+        subprocess.run(["systemctl", "reload", service],
                        capture_output=True, text=True)
 
 
@@ -636,7 +668,7 @@ def cmd_configure_php_uploads(args):
 
 def _enable_arch_php_extensions():
     """Load installed split PHP modules; Arch packages do not enable them."""
-    if not is_arch() or not shutil.which("php"):
+    if not host.is_arch() or not shutil.which("php"):
         return
     result = subprocess.run(
         ["php", "-r", "echo ini_get('extension_dir');"], capture_output=True, text=True
@@ -654,38 +686,48 @@ def _enable_arch_php_extensions():
     conf_file = os.path.join(conf_dir, "localstack.ini")
     if lines:
         os.makedirs(conf_dir, exist_ok=True)
-        atomic_write(conf_file, "# PHP modules enabled by LocalStack\n" + "\n".join(lines) + "\n")
+        atomic_write(conf_file, "; PHP modules enabled by DuckStack\n" + "\n".join(lines) + "\n")
 
 
 def cmd_install_packages(args):
     for pkg in args.packages:
-        if not PACKAGE_RE.match(pkg):
+        if not PACKAGE_RE.fullmatch(pkg) or pkg.endswith("-"):
             fail(f"Invalid package name: {pkg!r}")
-    command = (["pacman", "-S", "--needed", "--noconfirm"] if is_arch()
-               else ["dnf", "install", "-y"])
-    r = subprocess.run(command + list(args.packages), capture_output=True, text=True)
+    env = None
+    if host.is_debian():
+        command = ["apt-get", "install", "-y", "--no-remove"]
+        env = {**os.environ, "DEBIAN_FRONTEND": "noninteractive"}
+    elif host.is_arch():
+        command = ["pacman", "-S", "--needed", "--noconfirm"]
+    else:
+        command = ["dnf", "install", "-y"]
+    r = subprocess.run(command + list(args.packages), capture_output=True, text=True, env=env)
     sys.stdout.write(r.stdout)
     if r.returncode != 0:
         fail(r.stderr.strip() or f"{command[0]} package installation failed")
     _enable_arch_php_extensions()
-    _configure_php_uploads()
+    if host.php_fpm_service():
+        _configure_php_uploads()
     return 0
 
 
 def cmd_httpd_test(args):
-    r = subprocess.run(["httpd", "-t"], capture_output=True, text=True)
+    r = subprocess.run(host.apache_test_command(), capture_output=True, text=True)
     output = (r.stderr or r.stdout).strip()
     print(output)
     return r.returncode
 
 
-def cmd_mysql(args):
-    """Run SQL read from stdin as the MySQL superuser."""
-    sql = sys.stdin.read()
-    r = subprocess.run(["mysql"], input=sql, capture_output=True, text=True)
-    sys.stdout.write(r.stdout)
+def _run_mysql(sql):
+    r = subprocess.run([host.mysql_client()], input=sql, capture_output=True, text=True)
     if r.returncode != 0:
         fail(r.stderr.strip() or "mysql failed")
+    return r.stdout
+
+
+def cmd_mysql(args):
+    """Run SQL read from stdin as the MySQL superuser."""
+    sys.stdout.write(_run_mysql(sys.stdin.read()))
     return 0
 
 
@@ -697,11 +739,11 @@ def _sql_escape(value: str) -> str:
     return value.replace("\\", "\\\\").replace("'", "\\'")
 
 
-def _mysql_active() -> bool:
-    r = subprocess.run(
-        ["systemctl", "is-active", mysql_service()], capture_output=True, text=True
-    )
-    return r.stdout.strip() == "active"
+def _require_mysql():
+    unit = host.mysql_service()
+    r = subprocess.run(["systemctl", "is-active", unit], capture_output=True, text=True)
+    if r.stdout.strip() != "active":
+        fail(f"MySQL-compatible service ({unit}) is not running")
 
 
 def create_mysql_database(name, user, password, host="127.0.0.1"):
@@ -721,8 +763,7 @@ def create_mysql_database(name, user, password, host="127.0.0.1"):
         fail(f"Invalid database host: {host!r}")
     if not password:
         fail("Database password must not be empty")
-    if not _mysql_active():
-        fail(f"MySQL-compatible service ({mysql_service()}) is not running")
+    _require_mysql()
 
     quoted = _sql_escape(password)
     sql = (
@@ -733,9 +774,7 @@ def create_mysql_database(name, user, password, host="127.0.0.1"):
         f"GRANT ALL PRIVILEGES ON `{name}`.* TO '{user}'@'{host}';"
         "FLUSH PRIVILEGES;"
     )
-    r = subprocess.run(["mysql"], input=sql, capture_output=True, text=True)
-    if r.returncode != 0:
-        fail(r.stderr.strip() or "mysql failed")
+    _run_mysql(sql)
     return {"name": name, "user": user, "host": host}
 
 
@@ -750,17 +789,14 @@ def drop_mysql_database(name, user, host="127.0.0.1"):
         fail(f"Invalid database user: {user!r}")
     if host not in {"127.0.0.1", "localhost", "::1"}:
         fail(f"Invalid database host: {host!r}")
-    if not _mysql_active():
-        fail(f"MySQL-compatible service ({mysql_service()}) is not running")
+    _require_mysql()
 
     sql = (
         f"DROP DATABASE IF EXISTS `{name}`;"
         f"DROP USER IF EXISTS '{user}'@'{host}';"
         "FLUSH PRIVILEGES;"
     )
-    r = subprocess.run(["mysql"], input=sql, capture_output=True, text=True)
-    if r.returncode != 0:
-        fail(r.stderr.strip() or "mysql failed")
+    _run_mysql(sql)
     return {"name": name, "user": user, "host": host}
 
 
@@ -909,7 +945,7 @@ def cmd_apply_projects(args):
 
     if spec.get("reload"):
         r = subprocess.run(
-            ["systemctl", "reload", "httpd"], capture_output=True, text=True
+            ["systemctl", "reload", host.apache_service()], capture_output=True, text=True
         )
         message = (r.stderr or r.stdout).strip()
         result["reload"] = {"ok": r.returncode == 0, "message": message}
@@ -923,7 +959,7 @@ def cmd_apply_projects(args):
 def cmd_read_log(args):
     """Return the tail of an Apache log (root-only readable)."""
     hostname = check_hostname(args.hostname)
-    path = os.path.join(log_dir(), f"{hostname}_{args.kind}.log")
+    path = os.path.join(host.log_dir(), f"{hostname}_{args.kind}.log")
     if not os.path.exists(path):
         fail(f"No such log: {path}")
     r = subprocess.run(["tail", "-n", str(args.lines), path], capture_output=True, text=True)
@@ -932,7 +968,7 @@ def cmd_read_log(args):
 
 
 def build_parser():
-    p = argparse.ArgumentParser(description="LocalStack privileged helper")
+    p = argparse.ArgumentParser(description="DuckStack privileged helper")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     s = sub.add_parser("prepare-docroot")
@@ -946,7 +982,7 @@ def build_parser():
     s.add_argument("--name", required=True)
     s.add_argument("--hostname", required=True)
     s.add_argument("--docroot", required=True)
-    s.add_argument("--fpm-socket", default="/run/php-fpm/www.sock")
+    s.add_argument("--fpm-socket")
     s.add_argument("--mod-php", action="store_true")
     s.set_defaults(func=cmd_vhost_write)
 
@@ -964,7 +1000,7 @@ def build_parser():
 
     s = sub.add_parser("service")
     s.add_argument("--action", required=True)
-    s.add_argument("--unit", required=True)
+    s.add_argument("--unit", dest="units", nargs="+", required=True)
     s.set_defaults(func=cmd_service)
 
     s = sub.add_parser("install-service-rule")
@@ -999,12 +1035,14 @@ def build_parser():
 
 
 def main():
-    if os.geteuid() != 0:
-        fail("localstack helper must run as root (invoke it via privileged.py)")
     args = build_parser().parse_args()
     try:
+        if os.geteuid() != 0:
+            fail("DuckStack helper must run as root (invoke it via privileged.py)")
+        if not host.distro_family():
+            fail("Unsupported Linux distribution")
         sys.exit(args.func(args))
-    except HelperError as exc:
+    except (HelperError, OSError) as exc:
         print(str(exc), file=sys.stderr)
         sys.exit(1)
 

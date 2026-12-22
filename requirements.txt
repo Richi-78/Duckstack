@@ -1,8 +1,6 @@
-# LocalStack - Local Web Development Environment Manager
-#
-# LocalStack uses only the Python standard library -- there are no
-# third-party dependencies.
-#
-# tkinter ships with Python on Fedora/Arch:
-#   Fedora: sudo dnf install python3-tkinter
-#   Arch:   sudo pacman -S tk
+# DuckStack uses Python 3.10+ and the standard library only.
+# From source, install tkinter using the host package manager:
+#   Debian/Ubuntu: sudo apt install python3-tk
+#   Fedora:        sudo dnf install python3-tkinter
+#   Arch:          sudo pacman -S tk
+# The AppImage bundles Python and Tk.

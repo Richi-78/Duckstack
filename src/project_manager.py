@@ -7,28 +7,16 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
+from src.settings import data_dir
+
 
 class ProjectManager:
     """Manages project metadata and creation."""
-
-    # Project metadata is per-user state, not system state, so it lives in the
-    # user's data dir. Keeping it out of /var/lib is what lets the GUI run
-    # unprivileged -- and stops a sudo run from writing to root's home instead.
-    PROJECTS_DIR = os.path.join(
-        os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"),
-        "localstack",
-    )
-    PROJECTS_FILE = os.path.join(PROJECTS_DIR, "projects.json")
-
-    # Older versions stored projects here; read once, then never again.
-    LEGACY_LOCATIONS = [
-        "/var/lib/localstack/projects.json",
-        "/root/.local/share/localstack/projects.json",
-    ]
 
     # Default project template
     DEFAULT_INDEX_TEMPLATE = '''<!DOCTYPE html>
@@ -59,7 +47,7 @@ class ProjectManager:
 <body>
     <div class="container">
         <h1>🚀 {project_name}</h1>
-        <p>Your LocalStack project is running!</p>
+        <p>Your DuckStack project is running!</p>
         <div class="info">
             <p><strong>Document Root:</strong> {document_root}</p>
             <p><strong>URL:</strong> <a href="{url}">{url}</a></p>
@@ -72,8 +60,7 @@ class ProjectManager:
 
     DEFAULT_PHP_TEMPLATE = '''<?php
 /**
- * {project_name} - LocalStack Project
- * Created with LocalStack on Fedora
+ * {project_name} - DuckStack Project
  */
 
 echo "<h1>{project_name}</h1>";
@@ -125,75 +112,33 @@ try {{
 }}
 '''
 
-    @classmethod
-    def _real_home(cls) -> str:
-        """The desktop user's home, even if we were launched through sudo."""
-        sudo_user = os.environ.get("SUDO_USER")
-        if sudo_user and os.geteuid() == 0:
-            import pwd
-            try:
-                return pwd.getpwnam(sudo_user).pw_dir
-            except KeyError:
-                pass
-        return os.path.expanduser("~")
-
-    @classmethod
-    def ensure_dirs(cls):
-        """Ensure the projects directory exists and migrate any legacy store."""
-        # If we somehow got here as root, still write to the desktop user's
-        # home rather than root's -- otherwise projects silently vanish when
-        # the GUI is next started normally.
-        if os.geteuid() == 0 and os.environ.get("SUDO_USER"):
-            cls.PROJECTS_DIR = os.path.join(cls._real_home(), ".local/share/localstack")
-            cls.PROJECTS_FILE = os.path.join(cls.PROJECTS_DIR, "projects.json")
-
-        os.makedirs(cls.PROJECTS_DIR, mode=0o700, exist_ok=True)
-
-        # An empty store counts as "not yet migrated" -- a previous sudo run
-        # could have left a stub here while the real data went to /var/lib.
-        try:
-            with open(cls.PROJECTS_FILE) as f:
-                if json.load(f):
-                    return
-        except (OSError, json.JSONDecodeError):
-            pass
-
-        for legacy in cls.LEGACY_LOCATIONS:
-            try:
-                with open(legacy) as f:
-                    projects = json.load(f)
-            except (OSError, json.JSONDecodeError):
-                continue
-            if projects:
-                cls._save_projects(projects)
-                return
-
-        cls._save_projects({})
+    @staticmethod
+    def _projects_path() -> Path:
+        directory = Path(data_dir())
+        directory.mkdir(parents=True, mode=0o700, exist_ok=True)
+        return directory / "projects.json"
 
     @classmethod
     def _load_projects(cls) -> dict:
-        """Load projects from JSON file."""
-        cls.ensure_dirs()
+        """An absent or empty DuckStack registry means no projects."""
         try:
-            with open(cls.PROJECTS_FILE, 'r') as f:
-                return json.load(f)
+            with cls._projects_path().open(encoding="utf-8") as f:
+                projects = json.load(f)
+            return projects if isinstance(projects, dict) else {}
         except (FileNotFoundError, json.JSONDecodeError):
             return {}
 
     @classmethod
     def _save_projects(cls, projects: dict):
-        """Save projects atomically.
-
-        Deliberately does not call ensure_dirs() -- ensure_dirs() calls this,
-        and the two would recurse.
-        """
-        os.makedirs(cls.PROJECTS_DIR, mode=0o700, exist_ok=True)
-        tmp = cls.PROJECTS_FILE + ".tmp"
-        with open(tmp, 'w') as f:
-            json.dump(projects, f, indent=2)
-        # db_pass is stored here in the clear, so keep it owner-only.
-        os.chmod(tmp, 0o600)
-        os.replace(tmp, cls.PROJECTS_FILE)
+        """Write atomically with owner-only permissions, including the temporary file."""
+        path = cls._projects_path()
+        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".projects-")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(projects, f, indent=2)
+            os.replace(tmp, path)
+        finally:
+            Path(tmp).unlink(missing_ok=True)
 
     @classmethod
     def list_projects(cls) -> list[dict]:
@@ -232,7 +177,6 @@ try {{
             db_pass: Database password
             hostname: Custom hostname (e.g. 'mysite.local'). Falls back to auto-generated.
         """
-        cls.ensure_dirs()
         projects = cls._load_projects()
 
         # Validate name
@@ -250,7 +194,7 @@ try {{
 
         # Whether this is a brand new project decides if we scaffold. Adopting
         # an existing app must never drop template files into it -- that is how
-        # a LocalStack index.html ends up shadowing a real front controller.
+        # a DuckStack index.html ends up shadowing a real front controller.
         is_new = not os.path.isdir(document_root) or not os.listdir(document_root)
 
         if not os.path.exists(document_root):
@@ -388,7 +332,7 @@ try {{
         64-character identifier limit.
         """
         cleaned = re.sub(r"[^A-Za-z0-9_.-]", "_", (value or "").strip())
-        return cleaned[:64] or "localstack"
+        return cleaned[:64] or "duckstack"
 
     @classmethod
     def delete_project(cls, name: str) -> tuple[bool, str]:
@@ -401,7 +345,7 @@ try {{
         del projects[name]
         cls._save_projects(projects)
 
-        return True, f"Project '{name}' removed from LocalStack (files preserved)."
+        return True, f"Project '{name}' removed from DuckStack (files preserved)."
 
     @classmethod
     def update_project_status(cls, name: str, status: str):
@@ -452,7 +396,7 @@ try {{
         htaccess_path = os.path.join(doc_root, ".htaccess")
         if not os.path.exists(htaccess_path):
             with open(htaccess_path, 'w') as f:
-                f.write("""# LocalStack .htaccess
+                f.write("""# DuckStack .htaccess
 # Enable mod_rewrite for pretty URLs
 RewriteEngine On
 RewriteBase /
@@ -480,7 +424,7 @@ RewriteRule . index.php [L]
     def _xdg_open(cls, target: str) -> bool:
         """Open a path or URL in the user's desktop session.
 
-        No sudo dance needed: LocalStack itself never runs as root, so we are
+        No sudo dance needed: DuckStack itself never runs as root, so we are
         already the desktop user with the right DISPLAY/WAYLAND_DISPLAY.
         """
         try:

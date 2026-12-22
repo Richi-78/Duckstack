@@ -1,5 +1,5 @@
 """
-LocalStack theme - palette, fonts and ttk styling.
+DuckStack theme - palette, fonts and ttk styling.
 
 The whole UI is built on top of ``clam``, which is the only stock ttk theme
 that lets us repaint every element (backgrounds, borders, indicators).  All

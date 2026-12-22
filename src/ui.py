@@ -1,5 +1,5 @@
 """
-LocalStack UI - main tkinter application.
+DuckStack UI - main tkinter application.
 
 Layout is a dark sidebar plus card-based content pages.  All colours, fonts and
 widget styles come from :mod:`src.theme`, which also drives the light/dark
@@ -14,9 +14,8 @@ import webbrowser
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
 
-from src import privileged
-from src import services
-from src import theme
+from src import __version__, platform_info as host, privileged, services, theme
+from src.icon import icon_png
 from src.detector import SystemDetector, PackageStatus
 from src.installer import PackageInstaller
 from src.vhost_manager import VHostManager
@@ -33,27 +32,18 @@ NAV_ITEMS = (
 )
 
 
-def _round_rect(canvas, x1, y1, x2, y2, r, fill):
-    """Draw a filled rounded rectangle on a canvas."""
-    points = [
-        x1 + r, y1, x2 - r, y1, x2, y1, x2, y1 + r,
-        x2, y2 - r, x2, y2, x2 - r, y2, x1 + r, y2,
-        x1, y2, x1, y2 - r, x1, y1 + r, x1, y1,
-    ]
-    return canvas.create_polygon(points, smooth=True, fill=fill, outline="")
-
-
-class LocalStackApp:
-    """Main LocalStack application window."""
+class DuckStackApp:
+    """Main DuckStack application window."""
 
     def __init__(self, root: tk.Tk):
         self.root = root
-        self.root.title("LocalStack")
+        self.root.title("DuckStack")
         self.root.geometry("1120x760")
         self.root.minsize(1000, 680)
 
         self.theme = theme.ThemeManager(root, theme.load_preference())
-        self._icon_image = self._make_icon()
+        self._icon_image = tk.PhotoImage(data=icon_png(76), format="png")
+        self._logo = self._icon_image.subsample(2, 2)
         self.root.iconphoto(True, self._icon_image)
 
         self._screens = {}
@@ -117,7 +107,7 @@ class LocalStackApp:
 
         wordmark = ttk.Frame(brand, style="Sidebar.TFrame")
         wordmark.pack(side="left", padx=(11, 0))
-        ttk.Label(wordmark, text="LocalStack", style="Brand.TLabel").pack(anchor="w")
+        ttk.Label(wordmark, text="DuckStack", style="Brand.TLabel").pack(anchor="w")
         ttk.Label(wordmark, text="local web dev", style="BrandSub.TLabel").pack(anchor="w")
 
         # Navigation ----------------------------------------------------
@@ -167,7 +157,7 @@ class LocalStackApp:
 
         meta = ttk.Frame(footer, style="Sidebar.TFrame")
         meta.pack(fill="x", pady=(12, 0), padx=4)
-        ttk.Label(meta, text="v0.1.0", style="BrandSub.TLabel").pack(side="left")
+        ttk.Label(meta, text=f"v{__version__}", style="BrandSub.TLabel").pack(side="left")
         ttk.Button(
             meta, text="Quit", style="Link.TButton", takefocus=0,
             command=self._on_quit,
@@ -176,19 +166,7 @@ class LocalStackApp:
     def _paint_logo(self, canvas, p):
         canvas.configure(background=p["sidebar"])
         canvas.delete("all")
-        _round_rect(canvas, 4, 24, 34, 33, 4, p["accent_soft"])
-        _round_rect(canvas, 4, 14, 34, 23, 4, p["accent"])
-        _round_rect(canvas, 4, 4, 34, 13, 4, p["accent_hover"])
-
-    def _make_icon(self):
-        """A 32x32 stack mark for the window manager / task bar."""
-        p = self.theme.p
-        image = tk.PhotoImage(width=32, height=32)
-        image.put(p["sidebar"], to=(0, 0, 32, 32))
-        image.put(p["accent_soft"], to=(4, 22, 28, 27))
-        image.put(p["accent"], to=(4, 13, 28, 18))
-        image.put(p["accent_hover"], to=(4, 4, 28, 9))
-        return image
+        canvas.create_image(19, 19, image=self._logo)
 
     def _build_status_bar(self, parent):
         bar = ttk.Frame(parent, style="Surface.TFrame")
@@ -285,7 +263,7 @@ class LocalStackApp:
         )
         ttk.Label(
             card_head,
-            text="Components LocalStack checks for on this system",
+            text="Components DuckStack checks for on this system",
             style="Muted.TLabel",
         ).grid(row=1, column=0, sticky="w", pady=(2, 0))
 
@@ -526,7 +504,7 @@ class LocalStackApp:
         ttk.Label(side_inner, text="What you get", style="H2.TLabel").pack(anchor="w")
         ttk.Label(
             side_inner,
-            text="LocalStack wires the pieces together for you:",
+            text="DuckStack wires the pieces together for you:",
             style="Muted.TLabel", wraplength=280, justify="left",
         ).pack(anchor="w", pady=(4, 12))
 
@@ -772,21 +750,21 @@ class LocalStackApp:
         cards.grid(row=1, column=0, sticky="ew", pady=(18, 0))
         cards.grid_columnconfigure(0, weight=1)
 
+        self.apache_description = tk.StringVar()
+        self.mysql_description = tk.StringVar()
+        self.php_description = tk.StringVar()
         (self.apache_pill_var, self.apache_pill) = self._service_card(
-            cards, 1, "Apache",
-            "httpd.service \u2014 serves your virtual hosts and PHP through FPM",
+            cards, 1, "Apache", self.apache_description,
             self._start_apache, self._stop_apache, self._restart_apache,
             self._enable_apache,
         )
         (self.mysql_pill_var, self.mysql_pill) = self._service_card(
-            cards, 2, "MySQL / MariaDB",
-            f"{SystemDetector.MYSQL_SERVICE}.service \u2014 databases for your projects",
+            cards, 2, "MySQL / MariaDB", self.mysql_description,
             self._start_mysql, self._stop_mysql, self._restart_mysql,
             self._enable_mysql,
         )
         (self.php_pill_var, self.php_pill) = self._service_card(
-            cards, 3, "PHP-FPM",
-            "php-fpm.service \u2014 interprets PHP for Apache",
+            cards, 3, "PHP-FPM", self.php_description,
             self._start_php, self._stop_php, self._restart_php, None,
         )
 
@@ -795,21 +773,23 @@ class LocalStackApp:
         self.auto_start_var = tk.BooleanVar(value=services.get_auto_start())
         self.auto_stop_var = tk.BooleanVar(value=services.get_auto_stop())
         ttk.Checkbutton(
-            auto, text="Start the stack when LocalStack launches",
+            auto, text="Start the stack when DuckStack launches",
             variable=self.auto_start_var,
             command=lambda: services.set_auto_start(self.auto_start_var.get()),
         ).grid(row=0, column=0, sticky="w")
         ttk.Checkbutton(
-            auto, text="Ask to stop the stack when LocalStack quits",
+            auto, text="Ask to stop the stack when DuckStack quits",
             variable=self.auto_stop_var,
             command=lambda: services.set_auto_stop(self.auto_stop_var.get()),
         ).grid(row=1, column=0, sticky="w")
 
+        self._secondary_button(
+            auto, "Set up passwordless control\u2026", self._setup_service_rule
+        ).grid(row=0, column=1, rowspan=2, padx=(18, 0))
+
         ttk.Label(
             page,
-            text="Start/stop/restart run without a password once the one-time "
-                 "polkit rule is installed; everything else still prompts via "
-                 "polkit.",
+            text="Starting or stopping the entire stack asks for your password at most once.",
             style="MutedApp.TLabel",
         ).grid(row=3, column=0, sticky="w", pady=(8, 0))
 
@@ -830,7 +810,7 @@ class LocalStackApp:
         pill_var = tk.StringVar(value="Checking\u2026")
         pill = ttk.Label(inner, textvariable=pill_var, style="NeutralBadge.TLabel")
         pill.grid(row=0, column=1, sticky="w", padx=(10, 0))
-        ttk.Label(inner, text=description, style="Muted.TLabel",
+        ttk.Label(inner, textvariable=description, style="Muted.TLabel",
                   wraplength=640, justify="left").grid(
             row=1, column=0, columnspan=4, sticky="w", pady=(4, 0)
         )
@@ -1024,18 +1004,18 @@ class LocalStackApp:
         self.install_btn.configure(state="disabled")
 
         def install_thread():
-            success, installed = PackageInstaller.install_missing(results, missing)
+            success, message = PackageInstaller.install_packages(missing)
 
             if success:
                 self.root.after(
                     0, lambda: messagebox.showinfo(
-                        "Success", f"Successfully installed: {', '.join(installed)}"
+                        "Success", message
                     ),
                 )
             else:
                 self.root.after(
                     0, lambda: messagebox.showerror(
-                        "Error", "Installation failed. Check the terminal for details."
+                        "Error", message
                     ),
                 )
             self.root.after(0, self._detect_system)
@@ -1415,7 +1395,7 @@ class LocalStackApp:
             answer = messagebox.askyesnocancel(
                 "Delete project",
                 f"Delete project '{project['name']}'?\n\n"
-                "This removes the LocalStack configuration but keeps your files.\n\n"
+                "This removes the DuckStack configuration but keeps your files.\n\n"
                 f"Also delete the MySQL database '{project['db_name']}' "
                 f"and user '{project['db_user']}'?\n\n"
                 "Yes: delete the database and user\n"
@@ -1433,7 +1413,7 @@ class LocalStackApp:
         elif not messagebox.askyesno(
             "Delete project",
             f"Delete project '{project['name']}'?\n\n"
-            "This removes the LocalStack configuration but keeps your files.",
+            "This removes the DuckStack configuration but keeps your files.",
         ):
             return
 
@@ -1474,23 +1454,29 @@ class LocalStackApp:
             detail.configure(text=f"{unit} inactive")
 
     def _update_service_status(self):
-        apache_exists, apache_active = SystemDetector.check_service("httpd")
+        apache_unit = host.apache_service()
+        self.apache_description.set(f"{apache_unit}.service — serves your virtual hosts")
+        apache_exists, apache_active = SystemDetector.check_service(apache_unit)
         self._apply_service_state(
             apache_exists, apache_active, self.apache_pill_var, self.apache_pill,
-            self.apache_stat_value, self.apache_stat_detail, "httpd.service",
+            self.apache_stat_value, self.apache_stat_detail, f"{apache_unit}.service",
         )
 
-        mysql_unit = SystemDetector.MYSQL_SERVICE
+        mysql_unit = host.mysql_service()
+        self.mysql_description.set(f"{mysql_unit}.service — databases for your projects")
         mysql_exists, mysql_active = SystemDetector.check_service(mysql_unit)
         self._apply_service_state(
             mysql_exists, mysql_active, self.mysql_pill_var, self.mysql_pill,
             self.mysql_stat_value, self.mysql_stat_detail, f"{mysql_unit}.service",
         )
 
-        php_exists, php_active = SystemDetector.check_service("php-fpm")
+        php_unit = host.php_fpm_service()
+        php_label = f"{php_unit}.service" if php_unit else "PHP-FPM"
+        self.php_description.set(f"{php_label} — interprets PHP for Apache")
+        php_exists, php_active = SystemDetector.check_service(php_unit)
         self._apply_service_state(
             php_exists, php_active, self.php_pill_var, self.php_pill,
-            self.php_stat_value, self.php_stat_detail, "php-fpm.service",
+            self.php_stat_value, self.php_stat_detail, php_label,
         )
 
     def _run_service_action(self, action):
@@ -1509,13 +1495,7 @@ class LocalStackApp:
         self._run_service_action(VHostManager.stop_httpd)
 
     def _restart_apache(self):
-        success, msg = VHostManager.stop_httpd()
-        if not success:
-            self._toast(msg, "error")
-            self._update_service_status()
-            return
-        self.root.after(1000, lambda: self._run_service_action(
-            VHostManager.start_httpd))
+        self._run_service_action(lambda: services.control("restart", host.apache_service()))
 
     def _enable_apache(self):
         self._run_service_action(VHostManager.enable_httpd)
@@ -1527,33 +1507,26 @@ class LocalStackApp:
         self._run_service_action(DBManager.stop_mysql)
 
     def _restart_mysql(self):
-        success, msg = DBManager.stop_mysql()
-        if not success:
-            self._toast(msg, "error")
-            self._update_service_status()
-            return
-        self.root.after(1000, lambda: self._run_service_action(
-            DBManager.start_mysql))
+        self._run_service_action(lambda: services.control("restart", host.mysql_service()))
 
     def _enable_mysql(self):
         self._run_service_action(DBManager.enable_mysql)
 
-    def _php_action(self, verb, unit_label):
-        ok, message = services.control(verb, "php-fpm")
-        if not ok:
-            message = f"Failed: {message}"
-        self._toast(message, "ok" if ok else "error")
-        self._update_service_status()
+    def _php_action(self, verb):
+        unit = host.php_fpm_service()
+        if not unit:
+            self._toast("Install php-fpm first.", "warn")
+            return
+        self._run_service_action(lambda: services.control(verb, unit))
 
     def _start_php(self):
-        self._php_action("start", "PHP-FPM")
+        self._php_action("start")
 
     def _stop_php(self):
-        self._php_action("stop", "PHP-FPM")
+        self._php_action("stop")
 
     def _restart_php(self):
-        self._php_action("stop", "PHP-FPM")
-        self.root.after(1000, lambda: self._php_action("start", "PHP-FPM"))
+        self._php_action("restart")
 
     # ==================================================================
     # Stack session: start all / stop all, auto start/stop
@@ -1566,7 +1539,7 @@ class LocalStackApp:
         self._stack_action("stop")
 
     def _stack_action(self, verb):
-        self._set_status(f"{verb.capitalize()}ing services\u2026")
+        self._set_status("Starting services\u2026" if verb == "start" else "Stopping services\u2026")
 
         def worker():
             ok, msg = (services.start_stack() if verb == "start"
@@ -1579,59 +1552,89 @@ class LocalStackApp:
         threading.Thread(target=worker, daemon=True).start()
 
     def _auto_start_stack(self):
-        """Bring the stack up at launch, if the user wants that."""
-        if not services.get_auto_start():
-            return
-        pending = [u for u in services.installed_stack_units()
-                   if not services.unit_active(u)]
-        if not pending:
-            return
+        """Use the same single authorization as Start all, without a setup dialog."""
+        if services.get_auto_start() and any(
+            not services.unit_active(u) for u in services.installed_stack_units()
+        ):
+            self._start_all()
 
-        if not services.rule_installed():
-            if messagebox.askyesno(
-                "Passwordless service control",
-                "LocalStack can start Apache, PHP-FPM and MariaDB without "
-                "asking for your password every time.\n\n"
-                "It installs a small polkit rule that lets your user run "
-                "start/stop/restart/reload on the LocalStack services only.\n\n"
-                "Install it now?",
-            ):
-                ok, msg = services.install_rule()
-                if not ok:
-                    self._toast(msg, "error")
-            # Declined or failed: fall back to the helper, which prompts once.
+    def _setup_service_rule(self):
+        if messagebox.askyesno(
+            "Passwordless service control",
+            "Install a polkit rule that lets your user start, stop, restart and "
+            "reload Apache, PHP-FPM and MySQL/MariaDB without a password?\n\n"
+            "This also applies outside DuckStack. Enabling services on boot "
+            "will still require authorization.",
+        ):
+            ok, msg = services.install_rule()
+            self._toast(msg, "ok" if ok else "error")
 
-        self._set_status("Starting your web stack\u2026")
+    def _ask_stop_services(self, active):
+        """Use natural widget sizes instead of Tk's narrow messagebox wrap width."""
+        dialog = tk.Toplevel(self.root)
+        dialog.withdraw()
+        dialog.title("Quit DuckStack")
+        dialog.transient(self.root)
+        dialog.resizable(False, False)
+        answer = None
 
-        def worker():
-            ok, msg = services.start_stack()
-            self.root.after(0, lambda: (
-                self._toast(msg, "ok" if ok else "warn"),
-                self._update_service_status(),
-            ))
+        def choose(value):
+            nonlocal answer
+            answer = value
+            dialog.destroy()
 
-        threading.Thread(target=worker, daemon=True).start()
+        panel = ttk.Frame(dialog, style="Surface.TFrame", padding=(22, 18))
+        panel.pack(fill="both", expand=True)
+        ttk.Label(panel, text="Stop services before quitting?", style="H2.TLabel").pack(anchor="w")
+        ttk.Label(panel, text="These services are running:", style="Muted.TLabel").pack(
+            anchor="w", pady=(5, 12))
+
+        rows = ttk.Frame(panel, style="Preview.TFrame", padding=(14, 8))
+        rows.pack(fill="x")
+        rows.columnconfigure(1, weight=1)
+        names = {"httpd": "Apache", "apache2": "Apache", "mysql": "MySQL",
+                 "mysqld": "MySQL", "mariadb": "MariaDB"}
+        for row, unit in enumerate(active):
+            ttk.Label(rows, text=names.get(unit, "PHP-FPM"), style="PreviewLabel.TLabel").grid(
+                row=row, column=0, sticky="w", pady=4)
+            ttk.Label(rows, text=f"{unit}.service", style="PreviewValue.TLabel").grid(
+                row=row, column=1, sticky="e", padx=(24, 0), pady=4)
+
+        actions = ttk.Frame(panel, style="Surface.TFrame")
+        actions.pack(fill="x", pady=(18, 0))
+        cancel = ttk.Button(actions, text="Cancel", style="Ghost.TButton", command=dialog.destroy)
+        cancel.pack(side="left", padx=(0, 16))
+        ttk.Button(actions, text="Stop and quit", style="Accent.TButton",
+                   command=lambda: choose(True)).pack(side="right")
+        self._secondary_button(actions, "Quit and leave running", lambda: choose(False)).pack(
+            side="right", padx=(0, 8))
+
+        dialog.bind("<Escape>", lambda _event: dialog.destroy())
+        dialog.update_idletasks()
+        x = self.root.winfo_rootx() + (self.root.winfo_width() - dialog.winfo_reqwidth()) // 2
+        y = self.root.winfo_rooty() + (self.root.winfo_height() - dialog.winfo_reqheight()) // 2
+        dialog.geometry(f"+{max(0, x)}+{max(0, y)}")
+        dialog.deiconify()
+        dialog.grab_set()
+        cancel.focus_set()
+        self.root.wait_window(dialog)
+        return answer
 
     def _on_quit(self):
         if services.get_auto_stop():
-            active = [u for u in services.installed_stack_units()
-                      if services.unit_active(u)]
+            active = [u for u in services.installed_stack_units() if services.unit_active(u)]
             if active:
-                listing = "\n".join(f"  \u2022 {u}.service" for u in active)
-                answer = messagebox.askyesnocancel(
-                    "Stop services?",
-                    "LocalStack can stop the services it started:\n\n"
-                    f"{listing}\n\n"
-                    "Yes: stop them, then quit\n"
-                    "No: quit, leave them running",
-                )
+                answer = self._ask_stop_services(active)
                 if answer is None:
                     return
                 if answer:
                     self._set_status("Stopping services\u2026")
-                    ok, msg = services.stop_stack()
+                    ok, msg = services.stop_stack(active)
                     if not ok:
+                        self._update_service_status()
+                        self._set_status("Could not stop all services")
                         self._toast(msg, "warn")
+                        return
         self.root.destroy()
 
     # ==================================================================
@@ -1671,7 +1674,7 @@ class LocalStackApp:
         messagebox.showinfo(
             "Logs",
             "Select a project to view its Apache error log.\n\n"
-            "All logs live in /var/log/httpd/ (readable as root).",
+            f"All logs live in {host.log_dir()}/ (readable as root).",
         )
 
     def _show_text_window(self, title, content):
@@ -1699,7 +1702,7 @@ class LocalStackApp:
         text.configure(state="disabled")
 
     def _show_about(self):
-        about_text = """LocalStack v0.1.0
+        about_text = f"""DuckStack v{__version__}
 
 A local web development environment manager for Linux.
 
@@ -1712,4 +1715,4 @@ Features:
 
 Built with Python & tkinter.
         """
-        messagebox.showinfo("About LocalStack", about_text.strip())
+        messagebox.showinfo("About DuckStack", about_text.strip())

@@ -1,0 +1,23 @@
+#!/bin/sh
+set -eu
+
+if [ "$(id -u)" = 0 ]; then
+    echo 'Start DuckStack as your normal user, not as root.' >&2
+    exit 1
+fi
+
+here=$(dirname -- "$(readlink -f -- "$0")")
+# A user FUSE mount is normally inaccessible even to root. Stage the payload
+# as the desktop user so pkexec can launch just Python + helper.py. Each
+# instance owns its private directory; never reuse an old extraction for root.
+# --appimage-extract-and-run and manually extracted AppDirs skip this step.
+if [ -n "${APPIMAGE:-}" ] && mountpoint -q "$here"; then
+    stage=$(mktemp -d "${TMPDIR:-/tmp}/duckstack.XXXXXXXX")
+    trap 'rm -rf -- "$stage"' EXIT
+    cp -R -- "$here/usr" "$stage/"
+    here=$stage
+fi
+
+# Do not export the bundle's PATH or library paths to systemctl, PHP or pkexec.
+unset TCL_LIBRARY TK_LIBRARY
+"$here/usr/bin/python3" -I -B -S "$here/usr/share/duckstack/main.py" "$@"

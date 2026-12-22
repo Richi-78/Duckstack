@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.richi_78.duckstack</id>
+  <metadata_license>MIT</metadata_license>
+  <project_license>MIT</project_license>
+  <name>DuckStack</name>
+  <summary>Manage local PHP projects and web services</summary>
+  <description>
+    <p>Set up Apache virtual hosts, PHP-FPM and MySQL or MariaDB databases
+    for local development. Create SQLite projects and start and stop your
+    stack from a single window.</p>
+    <p>DuckStack uses native system packages and systemd services on Debian,
+    Ubuntu, Fedora, Arch Linux and compatible derivatives.</p>
+  </description>
+  <launchable type="desktop-id">io.github.richi_78.duckstack.desktop</launchable>
+  <url type="homepage">https://github.com/Richi-78/Duckstack</url>
+  <url type="bugtracker">https://github.com/Richi-78/Duckstack/issues</url>
+  <developer id="io.github.richi_78">
+    <name>DuckStack contributors</name>
+  </developer>
+  <content_rating type="oars-1.1"/>
+</component>

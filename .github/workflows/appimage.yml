@@ -1,0 +1,25 @@
+name: Build AppImage
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  appimage:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m unittest discover -v
+      - run: ./tools/build_appimage.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DuckStack-x86_64
+          path: |
+            dist/DuckStack-x86_64.AppImage
+            dist/DuckStack-x86_64.AppImage.sha256
+          if-no-files-found: error
+          compression-level: 0

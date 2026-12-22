@@ -1,8 +1,8 @@
 """
 Persistent user settings.
 
-A single JSON file under XDG_DATA_HOME (~/.local/share/localstack/settings.json)
-holds everything the app remembers between runs: theme, service preferences,
+A single JSON file at ~/.local/share/duckstack/settings.json holds the
+preferences the app remembers between runs: theme, service preferences,
 and anything added later. Writes merge into the existing file and never raise
 -- a read-only home must not crash the GUI.
 """
@@ -11,9 +11,13 @@ import json
 import os
 
 
+def data_dir() -> str:
+    """DuckStack uses only its own profile, with no discovery or migration."""
+    return os.path.expanduser("~/.local/share/duckstack")
+
+
 def settings_path() -> str:
-    base = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
-    return os.path.join(base, "localstack", "settings.json")
+    return os.path.join(data_dir(), "settings.json")
 
 
 def load() -> dict:

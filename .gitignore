@@ -1,2 +1,6 @@
 __pycache__/
 *.py[cod]
+/build/
+/dist/*
+!/dist/DuckStack-x86_64.AppImage
+!/dist/DuckStack-x86_64.AppImage.sha256
